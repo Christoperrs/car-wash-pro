@@ -1,0 +1,195 @@
+import React, { useState } from 'react';
+import { Car, CheckCircle, Clock, Search, Sparkles, UserCheck } from 'lucide-react';
+
+interface TrackedBooking {
+  id: number;
+  customerName: string;
+  service: string;
+  plateNumber: string;
+  staffName: string;
+  date: string;
+  time: string;
+  vehicleType: string;
+  status: 'pending' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled';
+  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  price: number;
+}
+
+const STEPS: Array<{ key: TrackedBooking['status']; label: string }> = [
+  { key: 'pending', label: 'Pending' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'in_progress', label: 'Washing' },
+  { key: 'completed', label: 'Ready / Done' },
+];
+
+export function TrackBookingPage() {
+  const [bookingId, setBookingId] = useState('');
+  const [query, setQuery] = useState('');
+  const [bookings, setBookings] = useState<TrackedBooking[]>([]);
+  const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    setSearched(false);
+    try {
+      const params = new URLSearchParams();
+      if (bookingId.trim()) params.set('id', bookingId.trim());
+      if (query.trim()) params.set('query', query.trim());
+
+      const res = await fetch(`/api/track?${params.toString()}`);
+      const data = (await res.json()) as { bookings?: TrackedBooking[]; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to look up booking');
+      setBookings(data.bookings ?? []);
+      setSearched(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Lookup failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getStepIndex = (status: TrackedBooking['status']) => {
+    if (status === 'cancelled') return -1;
+    return STEPS.findIndex((s) => s.key === status);
+  };
+
+  return (
+    <div className="py-12">
+      <div className="max-w-3xl mx-auto px-4">
+        <div className="text-center mb-10">
+          <h1 className="text-4xl font-bold text-gray-900 mb-3">Track Your Wash</h1>
+          <p className="text-lg text-gray-600">
+            Enter your Booking ID, email, or license plate number to check live progress
+          </p>
+        </div>
+
+        <form onSubmit={handleSearch} className="bg-white rounded-lg shadow-lg p-6 mb-8 space-y-4">
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-2 rounded">
+              {error}
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Booking ID (optional)
+              </label>
+              <input
+                type="number"
+                placeholder="e.g. 12"
+                value={bookingId}
+                onChange={(e) => setBookingId(e.target.value)}
+                className="w-full border rounded-lg p-2.5"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Email or Plate Number
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. john@example.com or B 1234 XYZ"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="w-full border rounded-lg p-2.5"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={loading || (!bookingId.trim() && !query.trim())}
+            className="w-full flex items-center justify-center bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+          >
+            <Search className="h-5 w-5 mr-2" />
+            {loading ? 'Checking...' : 'Check Status'}
+          </button>
+        </form>
+
+        {searched && bookings.length === 0 && (
+          <div className="bg-white rounded-lg shadow p-8 text-center text-gray-600">
+            No matching booking found. Please double-check your Booking ID, email, or plate number.
+          </div>
+        )}
+
+        <div className="space-y-6">
+          {bookings.map((b) => {
+            const activeStep = getStepIndex(b.status);
+            return (
+              <div key={b.id} className="bg-white rounded-lg shadow-lg p-6 space-y-6">
+                <div className="flex flex-wrap justify-between items-start gap-4 border-b pb-4">
+                  <div>
+                    <span className="text-sm text-gray-500">Booking #{b.id}</span>
+                    <h2 className="text-xl font-bold text-gray-900">{b.service}</h2>
+                    <p className="text-sm text-gray-600">
+                      {b.customerName} • {b.vehicleType.toUpperCase()}
+                      {b.plateNumber ? ` (${b.plateNumber})` : ''}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-lg font-bold text-blue-600">${b.price.toFixed(2)}</p>
+                    <span
+                      className={`inline-block mt-1 px-2.5 py-0.5 text-xs font-semibold rounded-full ${
+                        b.paymentStatus === 'paid'
+                          ? 'bg-green-100 text-green-800'
+                          : 'bg-yellow-100 text-yellow-800'
+                      }`}
+                    >
+                      Payment: {b.paymentStatus.toUpperCase()}
+                    </span>
+                  </div>
+                </div>
+
+                {b.status === 'cancelled' ? (
+                  <div className="bg-red-50 text-red-700 p-4 rounded-lg font-medium">
+                    This booking has been cancelled.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2">
+                    {STEPS.map((st, idx) => {
+                      const done = idx <= activeStep;
+                      return (
+                        <div key={st.key} className="text-center">
+                          <div
+                            className={`mx-auto w-9 h-9 rounded-full flex items-center justify-center mb-2 ${
+                              done ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-500'
+                            }`}
+                          >
+                            {idx === 0 && <Clock className="h-4 w-4" />}
+                            {idx === 1 && <CheckCircle className="h-4 w-4" />}
+                            {idx === 2 && <Sparkles className="h-4 w-4" />}
+                            {idx === 3 && <Car className="h-4 w-4" />}
+                          </div>
+                          <p
+                            className={`text-xs font-medium ${
+                              done ? 'text-blue-600' : 'text-gray-500'
+                            }`}
+                          >
+                            {st.label}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-between text-sm text-gray-600 pt-2 border-t">
+                  <span>
+                    Schedule: <strong>{b.date}</strong> at <strong>{b.time}</strong>
+                  </span>
+                  <span className="flex items-center">
+                    <UserCheck className="h-4 w-4 mr-1 text-gray-400" />
+                    Washer: <strong>{b.staffName || 'To be assigned'}</strong>
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

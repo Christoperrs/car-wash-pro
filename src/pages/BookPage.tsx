@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Calendar, Car, CheckCircle, Clock } from 'lucide-react';
 
 interface ServiceOption {
@@ -8,6 +8,12 @@ interface ServiceOption {
   name: string;
   duration: string;
   price: number;
+}
+
+interface SlotOption {
+  time: string;
+  remaining: number;
+  available: boolean;
 }
 
 const FALLBACK_SERVICES: ServiceOption[] = [
@@ -20,6 +26,7 @@ export function BookPage() {
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState(1);
   const [services, setServices] = useState<ServiceOption[]>(FALLBACK_SERVICES);
+  const [slots, setSlots] = useState<SlotOption[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [bookedId, setBookedId] = useState<number | null>(null);
@@ -32,6 +39,8 @@ export function BookPage() {
     email: '',
     phone: '',
     vehicleType: '',
+    plateNumber: '',
+    brandModel: '',
     notes: '',
   });
 
@@ -45,6 +54,19 @@ export function BookPage() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!form.date) {
+      setSlots([]);
+      return;
+    }
+    fetch(`/api/availability?date=${encodeURIComponent(form.date)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { slots?: SlotOption[] } | null) => {
+        if (data?.slots) setSlots(data.slots);
+      })
+      .catch(() => setSlots([]));
+  }, [form.date]);
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
@@ -81,29 +103,44 @@ export function BookPage() {
         <div className="max-w-xl mx-auto px-4 bg-white rounded-lg shadow-lg p-8 text-center">
           <CheckCircle className="h-16 w-16 text-green-500 mx-auto mb-4" />
           <h2 className="text-3xl font-bold text-gray-900 mb-2">Appointment Confirmed!</h2>
-          <p className="text-gray-600 mb-6">
-            Booking #{bookedId} has been scheduled for {form.date} at {form.time}. We have saved
-            your reservation and look forward to seeing you!
+          <p className="text-gray-600 mb-4">
+            Booking <strong>#{bookedId}</strong> has been scheduled for{' '}
+            <strong>{form.date}</strong> at <strong>{form.time}</strong>.
           </p>
-          <button
-            onClick={() => {
-              setBookedId(null);
-              setStep(1);
-              setForm({
-                service: '',
-                date: '',
-                time: '',
-                name: '',
-                email: '',
-                phone: '',
-                vehicleType: '',
-                notes: '',
-              });
-            }}
-            className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            Book Another Wash
-          </button>
+          {form.plateNumber && (
+            <p className="text-sm text-gray-500 mb-6">
+              Vehicle Plate: <strong>{form.plateNumber.toUpperCase()}</strong>
+            </p>
+          )}
+          <div className="flex justify-center space-x-4">
+            <Link
+              to="/track"
+              className="bg-gray-100 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-200 transition-colors"
+            >
+              Track Booking
+            </Link>
+            <button
+              onClick={() => {
+                setBookedId(null);
+                setStep(1);
+                setForm({
+                  service: '',
+                  date: '',
+                  time: '',
+                  name: '',
+                  email: '',
+                  phone: '',
+                  vehicleType: '',
+                  plateNumber: '',
+                  brandModel: '',
+                  notes: '',
+                });
+              }}
+              className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              Book Another Wash
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -206,22 +243,53 @@ export function BookPage() {
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Select Time
-                  </label>
-                  <div className="relative">
-                    <Clock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="time"
-                      name="time"
-                      value={form.time}
-                      onChange={handleChange}
-                      className="pl-10 w-full border rounded-lg p-2"
-                      required
-                    />
+
+                {slots.length > 0 ? (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Available Time Slots
+                    </label>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                      {slots.map((slot) => (
+                        <button
+                          key={slot.time}
+                          type="button"
+                          disabled={!slot.available}
+                          onClick={() => setForm((prev) => ({ ...prev, time: slot.time }))}
+                          className={`py-2 px-3 rounded-lg border text-sm font-medium transition-colors ${
+                            form.time === slot.time
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : slot.available
+                              ? 'bg-white text-gray-700 hover:border-blue-500'
+                              : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                          }`}
+                        >
+                          <div>{slot.time}</div>
+                          <div className="text-[11px] opacity-80">
+                            {slot.available ? `${slot.remaining} left` : 'Full'}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Select Time
+                    </label>
+                    <div className="relative">
+                      <Clock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                      <input
+                        type="time"
+                        name="time"
+                        value={form.time}
+                        onChange={handleChange}
+                        className="pl-10 w-full border rounded-lg p-2"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="flex space-x-4">
                 <button
@@ -245,7 +313,7 @@ export function BookPage() {
 
           {step === 3 && (
             <div className="space-y-6">
-              <h2 className="text-2xl font-semibold mb-6">Your Information</h2>
+              <h2 className="text-2xl font-semibold mb-6">Your Information &amp; Vehicle</h2>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
@@ -258,28 +326,61 @@ export function BookPage() {
                     required
                   />
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                  <input
-                    type="email"
-                    name="email"
-                    value={form.email}
-                    onChange={handleChange}
-                    className="w-full border rounded-lg p-2"
-                    required
-                  />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                    <input
+                      type="email"
+                      name="email"
+                      value={form.email}
+                      onChange={handleChange}
+                      className="w-full border rounded-lg p-2"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
+                    <input
+                      type="tel"
+                      name="phone"
+                      value={form.phone}
+                      onChange={handleChange}
+                      className="w-full border rounded-lg p-2"
+                      required
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                  <input
-                    type="tel"
-                    name="phone"
-                    value={form.phone}
-                    onChange={handleChange}
-                    className="w-full border rounded-lg p-2"
-                    required
-                  />
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      License Plate Number
+                    </label>
+                    <input
+                      type="text"
+                      name="plateNumber"
+                      placeholder="e.g. B 1234 XYZ"
+                      value={form.plateNumber}
+                      onChange={handleChange}
+                      className="w-full border rounded-lg p-2 uppercase"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Car Brand &amp; Model
+                    </label>
+                    <input
+                      type="text"
+                      name="brandModel"
+                      placeholder="e.g. Toyota Avanza"
+                      value={form.brandModel}
+                      onChange={handleChange}
+                      className="w-full border rounded-lg p-2"
+                    />
+                  </div>
                 </div>
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Vehicle Type

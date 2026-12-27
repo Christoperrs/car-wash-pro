@@ -8,6 +8,7 @@ export function PublicLayout() {
     { path: '/facilities', label: 'Our Facilities' },
     { path: '/prices', label: 'Price List' },
     { path: '/book', label: 'Book Now' },
+    { path: '/track', label: 'Track Booking' },
   ];
 
   return (

@@ -19,6 +19,9 @@ export default async (req: Request, context: Context) => {
         email?: string;
         phone?: string;
         vehicleType?: string;
+        plateNumber?: string;
+        brandModel?: string;
+        color?: string;
         notes?: string;
       };
 
@@ -28,6 +31,9 @@ export default async (req: Request, context: Context) => {
       const date = body.date?.trim();
       const time = body.time?.trim();
       const vehicleType = body.vehicleType?.trim() || "sedan";
+      const plateNumber = (body.plateNumber?.trim() || "").toUpperCase();
+      const brandModel = body.brandModel?.trim() || "";
+      const color = body.color?.trim() || "";
       const notes = body.notes?.trim() || "";
 
       if (!name || !email || !phone || !date || !time || (!body.service && !body.serviceId)) {
@@ -51,7 +57,6 @@ export default async (req: Request, context: Context) => {
       try {
         await client.query("BEGIN");
 
-        // Upsert customer
         const custRes = await client.query<{ id: number }>(
           `INSERT INTO customers (name, email, phone, join_date, total_spent, last_visit, visits)
            VALUES ($1, $2, $3, CURRENT_DATE, 0, $4::date, 1)
@@ -65,23 +70,36 @@ export default async (req: Request, context: Context) => {
         );
         const customerId = custRes.rows[0].id;
 
-        const apptRes = await client.query(
+        let vehicleId: number | null = null;
+        if (plateNumber) {
+          const vehRes = await client.query<{ id: number }>(
+            `INSERT INTO vehicles (customer_id, plate_number, brand_model, vehicle_type, color)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (customer_id, plate_number) DO UPDATE SET
+               brand_model = COALESCE(NULLIF(EXCLUDED.brand_model, ''), vehicles.brand_model),
+               vehicle_type = EXCLUDED.vehicle_type,
+               color = COALESCE(NULLIF(EXCLUDED.color, ''), vehicles.color)
+             RETURNING id`,
+            [customerId, plateNumber, brandModel, vehicleType, color]
+          );
+          vehicleId = vehRes.rows[0].id;
+        }
+
+        const apptRes = await client.query<{ id: number }>(
           `INSERT INTO appointments (
              customer_id, customer_name, customer_email, customer_phone,
-             service_id, service_name, appointment_date, appointment_time,
-             vehicle_type, notes, status, price
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, 'pending', $11)
-           RETURNING id, customer_id AS "customerId", customer_name AS "customerName",
-             customer_email AS "customerEmail", customer_phone AS "customerPhone",
-             service_id AS "serviceId", service_name AS service,
-             TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-             appointment_time AS time, vehicle_type AS "vehicleType",
-             notes, status, price::float8 AS price`,
+             vehicle_id, plate_number, service_id, service_name,
+             appointment_date, appointment_time, vehicle_type, notes,
+             status, payment_status, price
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, 'pending', 'unpaid', $13)
+           RETURNING id`,
           [
             customerId,
             name,
             email,
             phone,
+            vehicleId,
+            plateNumber,
             service.id,
             service.name,
             date,
@@ -91,9 +109,28 @@ export default async (req: Request, context: Context) => {
             service.price,
           ]
         );
+        const appointmentId = apptRes.rows[0].id;
+
+        await client.query(
+          `INSERT INTO payments (appointment_id, amount, method, status)
+           VALUES ($1, $2, 'cash', 'unpaid')`,
+          [appointmentId, service.price]
+        );
+
+        const fullRes = await client.query(
+          `SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+             a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+             a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+             a.staff_id AS "staffId", a.staff_name AS "staffName",
+             TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+             a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+             a.notes, a.status, a.payment_status AS "paymentStatus", a.price::float8 AS price
+           FROM appointments a WHERE a.id = $1`,
+          [appointmentId]
+        );
 
         await client.query("COMMIT");
-        return Response.json({ appointment: apptRes.rows[0] }, { status: 201 });
+        return Response.json({ appointment: fullRes.rows[0] }, { status: 201 });
       } catch (e) {
         await client.query("ROLLBACK");
         throw e;
@@ -106,7 +143,6 @@ export default async (req: Request, context: Context) => {
     }
   }
 
-  // Admin-only endpoints below
   const session = getAdminSession(context);
   if (!session) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -121,50 +157,66 @@ export default async (req: Request, context: Context) => {
       let rows;
       if (date && status && status !== "all") {
         rows = await db.sql`
-          SELECT id, customer_id AS "customerId", customer_name AS "customerName",
-            customer_email AS "customerEmail", customer_phone AS "customerPhone",
-            service_id AS "serviceId", service_name AS service,
-            TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-            appointment_time AS time, vehicle_type AS "vehicleType",
-            notes, status, price::float8 AS price
-          FROM appointments
-          WHERE appointment_date = ${date}::date AND status = ${status}
-          ORDER BY appointment_date DESC, appointment_time ASC
+          SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+            a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+            a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+            a.staff_id AS "staffId", a.staff_name AS "staffName",
+            TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+            a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+            a.notes, a.status, a.payment_status AS "paymentStatus",
+            COALESCE(p.method, 'cash') AS "paymentMethod",
+            a.price::float8 AS price
+          FROM appointments a
+          LEFT JOIN payments p ON p.appointment_id = a.id
+          WHERE a.appointment_date = ${date}::date AND a.status = ${status}
+          ORDER BY a.appointment_date DESC, a.appointment_time ASC
         `;
       } else if (date) {
         rows = await db.sql`
-          SELECT id, customer_id AS "customerId", customer_name AS "customerName",
-            customer_email AS "customerEmail", customer_phone AS "customerPhone",
-            service_id AS "serviceId", service_name AS service,
-            TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-            appointment_time AS time, vehicle_type AS "vehicleType",
-            notes, status, price::float8 AS price
-          FROM appointments
-          WHERE appointment_date = ${date}::date
-          ORDER BY appointment_time ASC
+          SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+            a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+            a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+            a.staff_id AS "staffId", a.staff_name AS "staffName",
+            TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+            a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+            a.notes, a.status, a.payment_status AS "paymentStatus",
+            COALESCE(p.method, 'cash') AS "paymentMethod",
+            a.price::float8 AS price
+          FROM appointments a
+          LEFT JOIN payments p ON p.appointment_id = a.id
+          WHERE a.appointment_date = ${date}::date
+          ORDER BY a.appointment_time ASC
         `;
       } else if (status && status !== "all") {
         rows = await db.sql`
-          SELECT id, customer_id AS "customerId", customer_name AS "customerName",
-            customer_email AS "customerEmail", customer_phone AS "customerPhone",
-            service_id AS "serviceId", service_name AS service,
-            TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-            appointment_time AS time, vehicle_type AS "vehicleType",
-            notes, status, price::float8 AS price
-          FROM appointments
-          WHERE status = ${status}
-          ORDER BY appointment_date DESC, appointment_time ASC
+          SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+            a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+            a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+            a.staff_id AS "staffId", a.staff_name AS "staffName",
+            TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+            a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+            a.notes, a.status, a.payment_status AS "paymentStatus",
+            COALESCE(p.method, 'cash') AS "paymentMethod",
+            a.price::float8 AS price
+          FROM appointments a
+          LEFT JOIN payments p ON p.appointment_id = a.id
+          WHERE a.status = ${status}
+          ORDER BY a.appointment_date DESC, a.appointment_time ASC
         `;
       } else {
         rows = await db.sql`
-          SELECT id, customer_id AS "customerId", customer_name AS "customerName",
-            customer_email AS "customerEmail", customer_phone AS "customerPhone",
-            service_id AS "serviceId", service_name AS service,
-            TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-            appointment_time AS time, vehicle_type AS "vehicleType",
-            notes, status, price::float8 AS price
-          FROM appointments
-          ORDER BY appointment_date DESC, appointment_time ASC
+          SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+            a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+            a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+            a.staff_id AS "staffId", a.staff_name AS "staffName",
+            TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+            a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+            a.notes, a.status, a.payment_status AS "paymentStatus",
+            COALESCE(p.method, 'cash') AS "paymentMethod",
+            a.price::float8 AS price
+          FROM appointments a
+          LEFT JOIN payments p ON p.appointment_id = a.id
+          ORDER BY a.appointment_date DESC, a.appointment_time ASC
         `;
       }
       return Response.json({ appointments: rows });
@@ -177,16 +229,41 @@ export default async (req: Request, context: Context) => {
   if (req.method === "PATCH" && idParam) {
     try {
       const id = Number(idParam);
-      const body = (await req.json()) as { status?: string };
-      if (!body.status || !["pending", "completed", "cancelled"].includes(body.status)) {
+      const body = (await req.json()) as {
+        status?: string;
+        staffId?: number | null;
+        paymentStatus?: string;
+        paymentMethod?: string;
+      };
+
+      const validStatuses = ["pending", "confirmed", "in_progress", "completed", "cancelled"];
+      if (body.status && !validStatuses.includes(body.status)) {
         return Response.json({ error: "Invalid status" }, { status: 400 });
+      }
+
+      const validPaymentStatuses = ["unpaid", "paid", "refunded"];
+      if (body.paymentStatus && !validPaymentStatuses.includes(body.paymentStatus)) {
+        return Response.json({ error: "Invalid payment status" }, { status: 400 });
+      }
+
+      const validMethods = ["cash", "qris", "transfer", "card"];
+      if (body.paymentMethod && !validMethods.includes(body.paymentMethod)) {
+        return Response.json({ error: "Invalid payment method" }, { status: 400 });
       }
 
       const client = await db.pool.connect();
       try {
         await client.query("BEGIN");
-        const prevRes = await client.query<{ status: string; customer_id: number | null; price: number }>(
-          `SELECT status, customer_id, price::float8 AS price FROM appointments WHERE id = $1`,
+        const prevRes = await client.query<{
+          status: string;
+          payment_status: string;
+          customer_id: number | null;
+          staff_id: number | null;
+          staff_name: string;
+          price: number;
+        }>(
+          `SELECT status, payment_status, customer_id, staff_id, staff_name, price::float8 AS price
+           FROM appointments WHERE id = $1`,
           [id]
         );
         const prev = prevRes.rows[0];
@@ -195,31 +272,80 @@ export default async (req: Request, context: Context) => {
           return Response.json({ error: "Appointment not found" }, { status: 404 });
         }
 
-        const updRes = await client.query(
-          `UPDATE appointments SET status = $1 WHERE id = $2
-           RETURNING id, customer_id AS "customerId", customer_name AS "customerName",
-             customer_email AS "customerEmail", customer_phone AS "customerPhone",
-             service_id AS "serviceId", service_name AS service,
-             TO_CHAR(appointment_date, 'YYYY-MM-DD') AS date,
-             appointment_time AS time, vehicle_type AS "vehicleType",
-             notes, status, price::float8 AS price`,
-          [body.status, id]
+        let nextStaffId = prev.staff_id;
+        let nextStaffName = prev.staff_name;
+        if (body.staffId !== undefined) {
+          if (body.staffId === null) {
+            nextStaffId = null;
+            nextStaffName = "";
+          } else {
+            const stRes = await client.query<{ id: number; name: string }>(
+              `SELECT id, name FROM staff WHERE id = $1`,
+              [body.staffId]
+            );
+            if (stRes.rows[0]) {
+              nextStaffId = stRes.rows[0].id;
+              nextStaffName = stRes.rows[0].name;
+            }
+          }
+        }
+
+        const nextStatus = body.status ?? prev.status;
+        const nextPaymentStatus =
+          body.paymentStatus ?? (nextStatus === "completed" && prev.payment_status === "unpaid" ? "paid" : prev.payment_status);
+
+        await client.query(
+          `UPDATE appointments
+           SET status = $1, staff_id = $2, staff_name = $3, payment_status = $4
+           WHERE id = $5`,
+          [nextStatus, nextStaffId, nextStaffName, nextPaymentStatus, id]
         );
 
-        // Update customer's total_spent when transitioning to/from completed
+        await client.query(
+          `INSERT INTO payments (appointment_id, amount, method, status, paid_at)
+           VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'paid' THEN NOW() ELSE NULL END)
+           ON CONFLICT (appointment_id) DO UPDATE SET
+             method = COALESCE($5, payments.method),
+             status = $4,
+             paid_at = CASE WHEN $4 = 'paid' THEN COALESCE(payments.paid_at, NOW()) ELSE NULL END`,
+          [
+            id,
+            prev.price,
+            body.paymentMethod ?? "cash",
+            nextPaymentStatus,
+            body.paymentMethod ?? null,
+          ]
+        );
+
         if (prev.customer_id) {
-          if (prev.status !== "completed" && body.status === "completed") {
+          if (prev.payment_status !== "paid" && nextPaymentStatus === "paid") {
             await client.query(
               `UPDATE customers SET total_spent = total_spent + $1 WHERE id = $2`,
               [prev.price, prev.customer_id]
             );
-          } else if (prev.status === "completed" && body.status !== "completed") {
+          } else if (prev.payment_status === "paid" && nextPaymentStatus !== "paid") {
             await client.query(
               `UPDATE customers SET total_spent = GREATEST(0, total_spent - $1) WHERE id = $2`,
               [prev.price, prev.customer_id]
             );
           }
         }
+
+        const updRes = await client.query(
+          `SELECT a.id, a.customer_id AS "customerId", a.customer_name AS "customerName",
+             a.customer_email AS "customerEmail", a.customer_phone AS "customerPhone",
+             a.plate_number AS "plateNumber", a.service_id AS "serviceId", a.service_name AS service,
+             a.staff_id AS "staffId", a.staff_name AS "staffName",
+             TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS date,
+             a.appointment_time AS time, a.vehicle_type AS "vehicleType",
+             a.notes, a.status, a.payment_status AS "paymentStatus",
+             COALESCE(p.method, 'cash') AS "paymentMethod",
+             a.price::float8 AS price
+           FROM appointments a
+           LEFT JOIN payments p ON p.appointment_id = a.id
+           WHERE a.id = $1`,
+          [id]
+        );
 
         await client.query("COMMIT");
         return Response.json({ appointment: updRes.rows[0] });

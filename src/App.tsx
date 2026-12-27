@@ -6,13 +6,17 @@ import { HomePage } from './pages/HomePage';
 import { FacilitiesPage } from './pages/FacilitiesPage';
 import { PricesPage } from './pages/PricesPage';
 import { BookPage } from './pages/BookPage';
+import { TrackBookingPage } from './pages/TrackBookingPage';
 import { LoginPage } from './pages/admin/LoginPage';
 import { DashboardPage } from './pages/admin/DashboardPage';
 import { AppointmentsPage } from './pages/admin/AppointmentsPage';
 import { CustomersPage } from './pages/admin/CustomersPage';
 import { ServicesPage } from './pages/admin/ServicesPage';
+import { StaffPage } from './pages/admin/StaffPage';
 import { ReportsPage } from './pages/admin/ReportsPage';
-import { AnalyticsPage, PredictionsPage, SettingsPage } from './pages/admin/PlaceholderPages';
+import { AnalyticsPage } from './pages/admin/AnalyticsPage';
+import { PredictionsPage } from './pages/admin/PredictionsPage';
+import { SettingsPage } from './pages/admin/SettingsPage';
 
 export function App() {
   return (
@@ -32,6 +36,7 @@ export function App() {
             <Route path="appointments" element={<AppointmentsPage />} />
             <Route path="customers" element={<CustomersPage />} />
             <Route path="services" element={<ServicesPage />} />
+            <Route path="staff" element={<StaffPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="predictions" element={<PredictionsPage />} />
             <Route path="settings" element={<SettingsPage />} />
@@ -42,6 +47,7 @@ export function App() {
             <Route path="facilities" element={<FacilitiesPage />} />
             <Route path="prices" element={<PricesPage />} />
             <Route path="book" element={<BookPage />} />
+            <Route path="track" element={<TrackBookingPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

@@ -8,6 +8,7 @@ import {
   LogOut,
   Settings,
   TrendingUp,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +23,7 @@ export function AdminLayout() {
     { path: '/admin/appointments', icon: Calendar, label: 'Appointments' },
     { path: '/admin/customers', icon: Users, label: 'Customers' },
     { path: '/admin/services', icon: Car, label: 'Services' },
+    { path: '/admin/staff', icon: UserCheck, label: 'Staff' },
     { path: '/admin/reports', icon: FileText, label: 'Reports' },
     { path: '/admin/predictions', icon: TrendingUp, label: 'Predictions' },
     { path: '/admin/analytics', icon: BarChart3, label: 'Analytics' },
@@ -69,7 +71,7 @@ export function AdminLayout() {
           </button>
         </nav>
       </aside>
-      <main className="flex-1 p-8">
+      <main className="flex-1 p-8 overflow-x-hidden">
         <Outlet />
       </main>
     </div>
