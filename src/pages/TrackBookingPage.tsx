@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { Car, CheckCircle, Clock, Search, Sparkles, UserCheck } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Car, CheckCircle, Clock, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
 
 interface TrackedBooking {
-  id: number;
+  bookingCode: string;
+  invoiceNumber: string;
+  branchName: string;
   customerName: string;
   service: string;
   plateNumber: string;
@@ -23,8 +26,9 @@ const STEPS: Array<{ key: TrackedBooking['status']; label: string }> = [
 ];
 
 export function TrackBookingPage() {
-  const [bookingId, setBookingId] = useState('');
-  const [query, setQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const [code, setCode] = useState(searchParams.get('code') || '');
+  const [verify, setVerify] = useState('');
   const [bookings, setBookings] = useState<TrackedBooking[]>([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -36,10 +40,10 @@ export function TrackBookingPage() {
     setLoading(true);
     setSearched(false);
     try {
-      const params = new URLSearchParams();
-      if (bookingId.trim()) params.set('id', bookingId.trim());
-      if (query.trim()) params.set('query', query.trim());
-
+      const params = new URLSearchParams({
+        code: code.trim().toUpperCase(),
+        verify: verify.trim(),
+      });
       const res = await fetch(`/api/track?${params.toString()}`);
       const data = (await res.json()) as { bookings?: TrackedBooking[]; error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to look up booking');
@@ -63,55 +67,61 @@ export function TrackBookingPage() {
         <div className="text-center mb-10">
           <h1 className="text-4xl font-bold text-gray-900 mb-3">Track Your Wash</h1>
           <p className="text-lg text-gray-600">
-            Enter your Booking ID, email, or license plate number to check live progress
+            Verify with your Booking Code and email or license plate for private real-time status
           </p>
         </div>
 
         <form onSubmit={handleSearch} className="bg-white rounded-lg shadow-lg p-6 mb-8 space-y-4">
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-2 rounded">
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
               {error}
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Booking ID (optional)
+                Booking Code (required)
               </label>
               <input
-                type="number"
-                placeholder="e.g. 12"
-                value={bookingId}
-                onChange={(e) => setBookingId(e.target.value)}
-                className="w-full border rounded-lg p-2.5"
+                type="text"
+                required
+                placeholder="e.g. PW-1A2B3C4D"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                className="w-full border rounded-lg p-2.5 font-mono uppercase"
               />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Email or Plate Number
+                Email or Plate Number (verification)
               </label>
               <input
                 type="text"
+                required
                 placeholder="e.g. john@example.com or B 1234 XYZ"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                value={verify}
+                onChange={(e) => setVerify(e.target.value)}
                 className="w-full border rounded-lg p-2.5"
               />
             </div>
           </div>
           <button
             type="submit"
-            disabled={loading || (!bookingId.trim() && !query.trim())}
-            className="w-full flex items-center justify-center bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+            disabled={loading || !code.trim() || !verify.trim()}
+            className="w-full flex items-center justify-center bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 disabled:opacity-50"
           >
             <Search className="h-5 w-5 mr-2" />
-            {loading ? 'Checking...' : 'Check Status'}
+            {loading ? 'Verifying...' : 'Check Status'}
           </button>
+          <p className="text-xs text-gray-500 flex items-center justify-center">
+            <ShieldCheck className="h-3.5 w-3.5 mr-1 text-green-600" />
+            Personal details are masked publicly to protect customer privacy.
+          </p>
         </form>
 
         {searched && bookings.length === 0 && (
           <div className="bg-white rounded-lg shadow p-8 text-center text-gray-600">
-            No matching booking found. Please double-check your Booking ID, email, or plate number.
+            No matching booking found. Please verify your Booking Code and email/plate number.
           </div>
         )}
 
@@ -119,10 +129,12 @@ export function TrackBookingPage() {
           {bookings.map((b) => {
             const activeStep = getStepIndex(b.status);
             return (
-              <div key={b.id} className="bg-white rounded-lg shadow-lg p-6 space-y-6">
+              <div key={b.bookingCode} className="bg-white rounded-lg shadow-lg p-6 space-y-6">
                 <div className="flex flex-wrap justify-between items-start gap-4 border-b pb-4">
                   <div>
-                    <span className="text-sm text-gray-500">Booking #{b.id}</span>
+                    <span className="text-xs font-mono text-gray-500">
+                      {b.bookingCode} • {b.branchName}
+                    </span>
                     <h2 className="text-xl font-bold text-gray-900">{b.service}</h2>
                     <p className="text-sm text-gray-600">
                       {b.customerName} • {b.vehicleType.toUpperCase()}

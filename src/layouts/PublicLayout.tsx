@@ -20,7 +20,7 @@ export function PublicLayout() {
               <Car className="h-8 w-8 text-blue-600" />
               <span className="ml-2 text-xl font-bold text-blue-600">ProWash</span>
             </div>
-            <div className="flex items-center space-x-8">
+            <div className="flex items-center space-x-6">
               {navItems.map((item) => (
                 <Link
                   key={item.path}
@@ -34,6 +34,18 @@ export function PublicLayout() {
                   {item.label}
                 </Link>
               ))}
+              <Link
+                to="/register"
+                className="px-3 py-1.5 rounded-md text-sm font-medium border border-blue-600 text-blue-600 hover:bg-blue-50"
+              >
+                For Business
+              </Link>
+              <Link
+                to="/admin/login"
+                className="px-3 py-1.5 rounded-md text-sm font-medium bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Admin
+              </Link>
             </div>
           </div>
         </div>
@@ -59,11 +71,17 @@ export function PublicLayout() {
               <p>Sunday: 9am - 5pm</p>
             </div>
             <div>
-              <h3 className="text-lg font-semibold mb-4">Follow Us</h3>
-              <div className="flex space-x-4">
-                <a href="#" className="hover:text-blue-400">Facebook</a>
-                <a href="#" className="hover:text-blue-400">Twitter</a>
-                <a href="#" className="hover:text-blue-400">Instagram</a>
+              <h3 className="text-lg font-semibold mb-4">SaaS Platform</h3>
+              <div className="flex flex-col space-y-2 text-sm">
+                <Link to="/register" className="hover:text-blue-400">
+                  Start Free Trial
+                </Link>
+                <Link to="/admin/login" className="hover:text-blue-400">
+                  Merchant Login
+                </Link>
+                <Link to="/track" className="hover:text-blue-400">
+                  Track a Booking
+                </Link>
               </div>
             </div>
           </div>

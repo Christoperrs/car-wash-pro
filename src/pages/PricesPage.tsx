@@ -56,28 +56,30 @@ const FALLBACK_PACKAGES: ServicePackage[] = [
 export function PricesPage() {
   const navigate = useNavigate();
   const [packages, setPackages] = useState<ServicePackage[]>(FALLBACK_PACKAGES);
-
-  useEffect(() => {
-    fetch('/api/services')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { services?: ServicePackage[] } | null) => {
-        if (data?.services && data.services.length > 0) {
-          setPackages(data.services);
-        }
-      })
-      .catch(() => {
-        // fallback already set
-      });
-  }, []);
-
-  const addons = [
+  const [addons, setAddons] = useState<Array<{ name: string; price: number }>>([
     { name: 'Clay Bar Treatment', price: 39.99 },
     { name: 'Paint Protection', price: 79.99 },
     { name: 'Interior Deep Clean', price: 59.99 },
     { name: 'Engine Bay Cleaning', price: 49.99 },
     { name: 'Headlight Restoration', price: 44.99 },
     { name: 'Pet Hair Removal', price: 29.99 },
-  ];
+  ]);
+
+  useEffect(() => {
+    fetch('/api/services')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { services?: Array<ServicePackage & { category?: string }> } | null) => {
+        if (data?.services && data.services.length > 0) {
+          const pkgs = data.services.filter((s) => s.category !== 'addon');
+          const fetchedAddons = data.services.filter((s) => s.category === 'addon');
+          if (pkgs.length > 0) setPackages(pkgs);
+          if (fetchedAddons.length > 0) setAddons(fetchedAddons);
+        }
+      })
+      .catch(() => {
+        // fallback already set
+      });
+  }, []);
 
   return (
     <div className="py-12">

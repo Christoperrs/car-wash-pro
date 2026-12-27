@@ -3,6 +3,7 @@ import { Car, Clock, DollarSign, SquarePen, Trash2 } from 'lucide-react';
 
 interface ServiceItem {
   id: number;
+  category: 'package' | 'addon';
   name: string;
   description: string;
   duration: string;
@@ -12,9 +13,11 @@ interface ServiceItem {
 
 export function ServicesPage() {
   const [services, setServices] = useState<ServiceItem[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'package' | 'addon'>('all');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const [form, setForm] = useState({
+    category: 'package' as 'package' | 'addon',
     name: '',
     description: '',
     duration: '',
@@ -22,12 +25,13 @@ export function ServicesPage() {
   });
 
   const loadServices = useCallback(async () => {
-    const res = await fetch('/api/services?all=true', { credentials: 'include' });
+    const qs = categoryFilter === 'all' ? 'all=true' : `all=true&category=${categoryFilter}`;
+    const res = await fetch(`/api/services?${qs}`, { credentials: 'include' });
     if (res.ok) {
       const data = (await res.json()) as { services: ServiceItem[] };
       setServices(data.services);
     }
-  }, []);
+  }, [categoryFilter]);
 
   useEffect(() => {
     void loadServices();
@@ -59,13 +63,14 @@ export function ServicesPage() {
 
   const openAdd = () => {
     setEditing(null);
-    setForm({ name: '', description: '', duration: '', price: '' });
+    setForm({ category: 'package', name: '', description: '', duration: '', price: '' });
     setShowModal(true);
   };
 
   const openEdit = (svc: ServiceItem) => {
     setEditing(svc);
     setForm({
+      category: svc.category || 'package',
       name: svc.name,
       description: svc.description,
       duration: svc.duration,
@@ -83,6 +88,7 @@ export function ServicesPage() {
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({
+        category: form.category,
         name: form.name,
         description: form.description,
         duration: form.duration,
@@ -97,14 +103,29 @@ export function ServicesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-gray-800">Services</h1>
-        <button
-          onClick={openAdd}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
-        >
-          Add Service
-        </button>
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <h1 className="text-2xl font-bold text-gray-800">Services &amp; Add-ons</h1>
+        <div className="flex gap-2">
+          {(['all', 'package', 'addon'] as const).map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-3 py-1.5 rounded-lg text-sm capitalize border ${
+                categoryFilter === cat
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-gray-700'
+              }`}
+            >
+              {cat === 'all' ? 'All' : cat === 'package' ? 'Packages' : 'Add-ons'}
+            </button>
+          ))}
+          <button
+            onClick={openAdd}
+            className="bg-blue-600 text-white px-4 py-1.5 rounded-lg hover:bg-blue-700 text-sm"
+          >
+            Add Service
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -112,9 +133,20 @@ export function ServicesPage() {
           <div key={svc.id} className="bg-white rounded-lg shadow-lg overflow-hidden">
             <div className="p-6">
               <div className="flex justify-between items-start">
-                <div className="flex items-center">
-                  <Car className="h-6 w-6 text-blue-600 mr-2" />
-                  <h3 className="text-xl font-semibold text-gray-900">{svc.name}</h3>
+                <div>
+                  <span
+                    className={`inline-block text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full mb-1 ${
+                      svc.category === 'addon'
+                        ? 'bg-purple-100 text-purple-700'
+                        : 'bg-blue-100 text-blue-700'
+                    }`}
+                  >
+                    {svc.category || 'package'}
+                  </span>
+                  <div className="flex items-center">
+                    <Car className="h-5 w-5 text-blue-600 mr-2" />
+                    <h3 className="text-lg font-semibold text-gray-900">{svc.name}</h3>
+                  </div>
                 </div>
                 <div className="flex space-x-2">
                   <button
@@ -131,24 +163,24 @@ export function ServicesPage() {
                   </button>
                 </div>
               </div>
-              <p className="mt-4 text-gray-600">{svc.description}</p>
-              <div className="mt-6 flex items-center justify-between">
-                <div className="flex items-center text-gray-700">
-                  <Clock className="h-5 w-5 mr-2" />
+              <p className="mt-3 text-sm text-gray-600">{svc.description}</p>
+              <div className="mt-5 flex items-center justify-between">
+                <div className="flex items-center text-sm text-gray-700">
+                  <Clock className="h-4 w-4 mr-1.5" />
                   <span>{svc.duration}</span>
                 </div>
-                <div className="flex items-center text-gray-700">
-                  <DollarSign className="h-5 w-5 mr-1" />
-                  <span className="text-lg font-semibold">{svc.price}</span>
+                <div className="flex items-center text-gray-900">
+                  <DollarSign className="h-4 w-4 mr-0.5" />
+                  <span className="text-lg font-semibold">{svc.price.toFixed(2)}</span>
                 </div>
               </div>
-              <div className="mt-6">
+              <div className="mt-4 pt-3 border-t">
                 <label className="flex items-center cursor-pointer">
                   <input
                     type="checkbox"
                     checked={svc.available}
                     onChange={() => void toggleAvailable(svc)}
-                    className="rounded border-gray-300 text-blue-600 shadow-sm focus:border-blue-300 focus:ring focus:ring-blue-200 focus:ring-opacity-50"
+                    className="rounded border-gray-300 text-blue-600"
                   />
                   <span className="ml-2 text-sm text-gray-600">Available</span>
                 </label>
@@ -162,6 +194,14 @@ export function ServicesPage() {
         <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
           <form onSubmit={handleSubmit} className="bg-white rounded-lg p-6 w-full max-w-md space-y-4">
             <h2 className="text-xl font-bold">{editing ? 'Edit Service' : 'Add Service'}</h2>
+            <select
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value as 'package' | 'addon' })}
+              className="w-full border rounded p-2"
+            >
+              <option value="package">Main Wash Package</option>
+              <option value="addon">Optional Add-on</option>
+            </select>
             <input
               type="text"
               placeholder="Service Name"
@@ -189,6 +229,7 @@ export function ServicesPage() {
             <input
               type="number"
               step="0.01"
+              min="0"
               placeholder="Price"
               required
               value={form.price}

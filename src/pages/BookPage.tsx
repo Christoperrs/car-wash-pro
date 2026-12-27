@@ -1,13 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Calendar, Car, CheckCircle, Clock } from 'lucide-react';
+import { Calendar, Car, CheckCircle, Clock, MapPin, Tag } from 'lucide-react';
 
 interface ServiceOption {
-  id: number | string;
-  slug?: string;
+  id: number;
+  slug: string;
+  category?: 'package' | 'addon';
   name: string;
   duration: string;
   price: number;
+}
+
+interface BranchOption {
+  id: number;
+  code: string;
+  name: string;
+  address: string;
 }
 
 interface SlotOption {
@@ -16,22 +24,44 @@ interface SlotOption {
   available: boolean;
 }
 
-const FALLBACK_SERVICES: ServiceOption[] = [
-  { id: 'basic', slug: 'basic', name: 'Basic Wash', duration: '30 mins', price: 29.99 },
-  { id: 'premium', slug: 'premium', name: 'Premium Wash', duration: '45 mins', price: 49.99 },
-  { id: 'ultimate', slug: 'ultimate', name: 'Ultimate Detail', duration: '3 hours', price: 149.99 },
-];
+interface BookingResult {
+  id: number;
+  bookingCode: string;
+  invoiceNumber: string;
+  date: string;
+  time: string;
+  price: number;
+  discountAmount: number;
+  taxAmount: number;
+  subtotal: number;
+  plateNumber: string;
+}
 
 export function BookPage() {
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState(1);
-  const [services, setServices] = useState<ServiceOption[]>(FALLBACK_SERVICES);
+  const [packages, setPackages] = useState<ServiceOption[]>([]);
+  const [addons, setAddons] = useState<ServiceOption[]>([]);
+  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<number[]>([]);
   const [slots, setSlots] = useState<SlotOption[]>([]);
+  const [taxRate, setTaxRate] = useState(0);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    discountAmount: number;
+    description: string;
+  } | null>(null);
+  const [promoError, setPromoError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [bookedId, setBookedId] = useState<number | null>(null);
+  const [result, setResult] = useState<BookingResult | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `bk-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
 
   const [form, setForm] = useState({
+    branchId: '',
     service: searchParams.get('service') || '',
     date: '',
     time: '',
@@ -48,8 +78,28 @@ export function BookPage() {
     fetch('/api/services')
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { services?: ServiceOption[] } | null) => {
-        if (data?.services && data.services.length > 0) {
-          setServices(data.services);
+        if (data?.services) {
+          setPackages(data.services.filter((s) => s.category !== 'addon'));
+          setAddons(data.services.filter((s) => s.category === 'addon'));
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/branches')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { branches?: BranchOption[] } | null) => {
+        if (data?.branches && data.branches.length > 0) {
+          setBranches(data.branches);
+          setForm((prev) => ({ ...prev, branchId: prev.branchId || String(data.branches![0].id) }));
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { settings?: { taxRate?: number } } | null) => {
+        if (data?.settings?.taxRate !== undefined) {
+          setTaxRate(data.settings.taxRate);
         }
       })
       .catch(() => {});
@@ -60,19 +110,71 @@ export function BookPage() {
       setSlots([]);
       return;
     }
-    fetch(`/api/availability?date=${encodeURIComponent(form.date)}`)
+    const qs = new URLSearchParams({ date: form.date });
+    if (form.branchId) qs.set('branchId', form.branchId);
+    fetch(`/api/availability?${qs.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { slots?: SlotOption[] } | null) => {
         if (data?.slots) setSlots(data.slots);
       })
       .catch(() => setSlots([]));
-  }, [form.date]);
+  }, [form.date, form.branchId]);
+
+  const selectedPackage = useMemo(
+    () => packages.find((p) => p.slug === form.service || String(p.id) === form.service),
+    [packages, form.service]
+  );
+
+  const subtotal = useMemo(() => {
+    const pkgPrice = selectedPackage?.price ?? 0;
+    const addonTotal = addons
+      .filter((a) => selectedAddonIds.includes(a.id))
+      .reduce((acc, a) => acc + a.price, 0);
+    return Math.round((pkgPrice + addonTotal) * 100) / 100;
+  }, [selectedPackage, addons, selectedAddonIds]);
+
+  const discountAmount = appliedPromo ? Math.min(subtotal, appliedPromo.discountAmount) : 0;
+  const taxAmount = Math.round(Math.max(0, subtotal - discountAmount) * taxRate) / 100;
+  const grandTotal = Math.round((Math.max(0, subtotal - discountAmount) + taxAmount) * 100) / 100;
+
+  const toggleAddon = (id: number) => {
+    setSelectedAddonIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+    setAppliedPromo(null);
+  };
+
+  const applyPromo = async () => {
+    if (!promoInput.trim() || subtotal <= 0) return;
+    setPromoError('');
+    try {
+      const res = await fetch('/api/promos/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: promoInput.trim().toUpperCase(), subtotal }),
+      });
+      const data = (await res.json()) as {
+        valid?: boolean;
+        promo?: { code: string; discountAmount: number; description: string };
+        error?: string;
+      };
+      if (!res.ok || !data.valid || !data.promo) {
+        setAppliedPromo(null);
+        setPromoError(data.error || 'Invalid promo code');
+        return;
+      }
+      setAppliedPromo(data.promo);
+    } catch {
+      setPromoError('Unable to validate promo code');
+    }
+  };
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
   ) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
+    if (name === 'service') setAppliedPromo(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -82,14 +184,22 @@ export function BookPage() {
     try {
       const res = await fetch('/api/appointments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          ...form,
+          branchId: form.branchId ? Number(form.branchId) : null,
+          addonIds: selectedAddonIds,
+          promoCode: appliedPromo?.code || '',
+        }),
       });
-      const data = (await res.json()) as { appointment?: { id: number }; error?: string };
-      if (!res.ok) {
+      const data = (await res.json()) as { appointment?: BookingResult; error?: string };
+      if (!res.ok || !data.appointment) {
         throw new Error(data.error || 'Failed to book appointment');
       }
-      setBookedId(data.appointment?.id ?? 1);
+      setResult(data.appointment);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -97,46 +207,46 @@ export function BookPage() {
     }
   };
 
-  if (bookedId !== null) {
+  if (result) {
     return (
       <div className="py-16">
-        <div className="max-w-xl mx-auto px-4 bg-white rounded-lg shadow-lg p-8 text-center">
-          <CheckCircle className="h-16 w-16 text-green-500 mx-auto mb-4" />
-          <h2 className="text-3xl font-bold text-gray-900 mb-2">Appointment Confirmed!</h2>
-          <p className="text-gray-600 mb-4">
-            Booking <strong>#{bookedId}</strong> has been scheduled for{' '}
-            <strong>{form.date}</strong> at <strong>{form.time}</strong>.
+        <div className="max-w-xl mx-auto px-4 bg-white rounded-lg shadow-lg p-8 text-center space-y-4">
+          <CheckCircle className="h-16 w-16 text-green-500 mx-auto" />
+          <h2 className="text-3xl font-bold text-gray-900">Appointment Confirmed!</h2>
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+            <p className="text-xs uppercase text-blue-600 font-semibold">Your Secret Booking Code</p>
+            <p className="text-2xl font-mono font-bold text-blue-900 mt-1">{result.bookingCode}</p>
+            <p className="text-xs text-gray-600 mt-1">Invoice: {result.invoiceNumber}</p>
+          </div>
+          <p className="text-gray-600 text-sm">
+            Scheduled for <strong>{result.date}</strong> at <strong>{result.time}</strong>
+            {result.plateNumber ? ` • Plate: ${result.plateNumber}` : ''}. Total:{' '}
+            <strong>${result.price.toFixed(2)}</strong>
           </p>
-          {form.plateNumber && (
-            <p className="text-sm text-gray-500 mb-6">
-              Vehicle Plate: <strong>{form.plateNumber.toUpperCase()}</strong>
-            </p>
-          )}
-          <div className="flex justify-center space-x-4">
+          <p className="text-xs text-gray-500">
+            Save your Booking Code to track live wash progress securely at /track.
+          </p>
+          <div className="flex justify-center space-x-4 pt-2">
             <Link
-              to="/track"
-              className="bg-gray-100 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-200 transition-colors"
+              to={`/track?code=${encodeURIComponent(result.bookingCode)}`}
+              className="bg-gray-100 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-200"
             >
               Track Booking
             </Link>
             <button
               onClick={() => {
-                setBookedId(null);
+                setResult(null);
                 setStep(1);
-                setForm({
-                  service: '',
-                  date: '',
-                  time: '',
-                  name: '',
-                  email: '',
-                  phone: '',
-                  vehicleType: '',
-                  plateNumber: '',
-                  brandModel: '',
-                  notes: '',
-                });
+                setSelectedAddonIds([]);
+                setAppliedPromo(null);
+                setPromoInput('');
+                setIdempotencyKey(
+                  typeof crypto !== 'undefined' && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `bk-${Date.now()}-${Math.random().toString(16).slice(2)}`
+                );
               }}
-              className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+              className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700"
             >
               Book Another Wash
             </button>
@@ -149,10 +259,10 @@ export function BookPage() {
   return (
     <div className="py-12">
       <div className="max-w-3xl mx-auto px-4">
-        <div className="text-center mb-12">
-          <h1 className="text-4xl font-bold text-gray-900 mb-4">Book Your Appointment</h1>
-          <p className="text-xl text-gray-600">
-            Schedule your car wash service in just a few steps
+        <div className="text-center mb-10">
+          <h1 className="text-4xl font-bold text-gray-900 mb-3">Book Your Appointment</h1>
+          <p className="text-lg text-gray-600">
+            Choose branch, wash package, add-ons, and reserve your bay slot
           </p>
         </div>
 
@@ -175,57 +285,110 @@ export function BookPage() {
 
         <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow-lg p-8">
           {error && (
-            <div className="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded">
+            <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm">
               {error}
             </div>
           )}
 
           {step === 1 && (
             <div className="space-y-6">
-              <h2 className="text-2xl font-semibold mb-6">Select Your Service</h2>
-              <div className="grid gap-6">
-                {services.map((svc) => {
-                  const val = svc.slug || String(svc.id);
-                  return (
+              {branches.length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                    <MapPin className="h-4 w-4 mr-1 text-blue-600" />
+                    Select Branch
+                  </label>
+                  <select
+                    name="branchId"
+                    value={form.branchId}
+                    onChange={handleChange}
+                    className="w-full border rounded-lg p-2.5"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} {b.address ? `— ${b.address}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <h2 className="text-xl font-semibold mb-3">Select Wash Package</h2>
+                <div className="grid gap-3">
+                  {packages.map((svc) => (
                     <label
                       key={svc.id}
                       className={`border rounded-lg p-4 cursor-pointer hover:border-blue-500 ${
-                        form.service === val ? 'border-blue-500 bg-blue-50' : ''
+                        form.service === svc.slug ? 'border-blue-500 bg-blue-50' : ''
                       }`}
                     >
                       <input
                         type="radio"
                         name="service"
-                        value={val}
-                        checked={form.service === val}
+                        value={svc.slug}
+                        checked={form.service === svc.slug}
                         onChange={handleChange}
                         className="hidden"
                       />
                       <div className="flex justify-between items-center">
                         <div>
                           <h3 className="font-semibold">{svc.name}</h3>
-                          <p className="text-gray-500">Duration: {svc.duration}</p>
+                          <p className="text-sm text-gray-500">Duration: {svc.duration}</p>
                         </div>
-                        <span className="text-blue-600 font-semibold">${svc.price}</span>
+                        <span className="text-blue-600 font-semibold">${svc.price.toFixed(2)}</span>
                       </div>
                     </label>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
+
+              {addons.length > 0 && (
+                <div>
+                  <h3 className="text-lg font-semibold mb-2">Optional Add-ons</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {addons.map((ad) => {
+                      const checked = selectedAddonIds.includes(ad.id);
+                      return (
+                        <label
+                          key={ad.id}
+                          className={`border rounded-lg p-3 cursor-pointer flex justify-between items-center ${
+                            checked ? 'border-blue-500 bg-blue-50' : 'hover:border-blue-300'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleAddon(ad.id)}
+                              className="rounded text-blue-600"
+                            />
+                            <span className="text-sm font-medium">{ad.name}</span>
+                          </div>
+                          <span className="text-sm text-blue-600 font-semibold">
+                            +${ad.price.toFixed(2)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={!form.service}
                 onClick={() => setStep(2)}
-                className="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                className="w-full bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 disabled:opacity-50"
               >
-                Continue
+                Continue ({subtotal > 0 ? `$${subtotal.toFixed(2)}` : 'Select Package'})
               </button>
             </div>
           )}
 
           {step === 2 && (
             <div className="space-y-6">
-              <h2 className="text-2xl font-semibold mb-6">Choose Date &amp; Time</h2>
+              <h2 className="text-2xl font-semibold">Choose Date &amp; Time</h2>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -247,7 +410,7 @@ export function BookPage() {
                 {slots.length > 0 ? (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Available Time Slots
+                      Available Bay Slots
                     </label>
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                       {slots.map((slot) => (
@@ -256,7 +419,7 @@ export function BookPage() {
                           type="button"
                           disabled={!slot.available}
                           onClick={() => setForm((prev) => ({ ...prev, time: slot.time }))}
-                          className={`py-2 px-3 rounded-lg border text-sm font-medium transition-colors ${
+                          className={`py-2 px-3 rounded-lg border text-sm font-medium ${
                             form.time === slot.time
                               ? 'bg-blue-600 text-white border-blue-600'
                               : slot.available
@@ -295,7 +458,7 @@ export function BookPage() {
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300 transition-colors"
+                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300"
                 >
                   Back
                 </button>
@@ -303,7 +466,7 @@ export function BookPage() {
                   type="button"
                   disabled={!form.date || !form.time}
                   onClick={() => setStep(3)}
-                  className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                  className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50"
                 >
                   Continue
                 </button>
@@ -313,7 +476,7 @@ export function BookPage() {
 
           {step === 3 && (
             <div className="space-y-6">
-              <h2 className="text-2xl font-semibold mb-6">Your Information &amp; Vehicle</h2>
+              <h2 className="text-2xl font-semibold">Your Information &amp; Order Summary</h2>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
@@ -350,7 +513,6 @@ export function BookPage() {
                     />
                   </div>
                 </div>
-
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -380,7 +542,6 @@ export function BookPage() {
                     />
                   </div>
                 </div>
-
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Vehicle Type
@@ -411,24 +572,78 @@ export function BookPage() {
                     value={form.notes}
                     onChange={handleChange}
                     className="w-full border rounded-lg p-2"
-                    rows={3}
+                    rows={2}
                   />
                 </div>
+
+                {/* Promo code */}
+                <div className="bg-gray-50 rounded-lg p-4 space-y-3">
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Tag className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <input
+                        type="text"
+                        placeholder="Promo code (e.g. WELCOME10)"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        className="pl-9 w-full border rounded-lg p-2 text-sm uppercase"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void applyPromo()}
+                      className="px-4 py-2 bg-gray-800 text-white rounded-lg text-sm hover:bg-gray-900"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  {promoError && <p className="text-xs text-red-600">{promoError}</p>}
+                  {appliedPromo && (
+                    <p className="text-xs text-green-700">
+                      Applied <strong>{appliedPromo.code}</strong>: {appliedPromo.description} (-$
+                      {appliedPromo.discountAmount.toFixed(2)})
+                    </p>
+                  )}
+
+                  <div className="border-t pt-3 space-y-1 text-sm">
+                    <div className="flex justify-between text-gray-600">
+                      <span>Subtotal</span>
+                      <span>${subtotal.toFixed(2)}</span>
+                    </div>
+                    {discountAmount > 0 && (
+                      <div className="flex justify-between text-green-600">
+                        <span>Discount ({appliedPromo?.code})</span>
+                        <span>-${discountAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {taxRate > 0 && (
+                      <div className="flex justify-between text-gray-600">
+                        <span>Tax ({taxRate}%)</span>
+                        <span>${taxAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-bold text-base pt-1 border-t">
+                      <span>Estimated Total</span>
+                      <span className="text-blue-600">${grandTotal.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
               </div>
+
               <div className="flex space-x-4">
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300 transition-colors"
+                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300"
                 >
                   Back
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                  className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {submitting ? 'Booking...' : 'Book Appointment'}
+                  {submitting ? 'Booking...' : 'Confirm Booking'}
                 </button>
               </div>
             </div>
