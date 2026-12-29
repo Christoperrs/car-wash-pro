@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Car, CheckCircle, Clock, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Car, CheckCircle, Clock, CreditCard, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
 
 interface TrackedBooking {
   bookingCode: string;
@@ -26,12 +26,14 @@ const STEPS: Array<{ key: TrackedBooking['status']; label: string }> = [
 ];
 
 export function TrackBookingPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [code, setCode] = useState(searchParams.get('code') || '');
   const [verify, setVerify] = useState('');
   const [bookings, setBookings] = useState<TrackedBooking[]>([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [payBusy, setPayBusy] = useState(false);
   const [error, setError] = useState('');
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -188,14 +190,51 @@ export function TrackBookingPage() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap justify-between text-sm text-gray-600 pt-2 border-t">
+                <div className="flex flex-wrap justify-between items-center gap-2 text-sm text-gray-600 pt-2 border-t">
                   <span>
                     Schedule: <strong>{b.date}</strong> at <strong>{b.time}</strong>
                   </span>
-                  <span className="flex items-center">
-                    <UserCheck className="h-4 w-4 mr-1 text-gray-400" />
-                    Washer: <strong>{b.staffName || 'To be assigned'}</strong>
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="flex items-center">
+                      <UserCheck className="h-4 w-4 mr-1 text-gray-400" />
+                      Washer: <strong>{b.staffName || 'To be assigned'}</strong>
+                    </span>
+                    {b.paymentStatus !== 'paid' && b.status !== 'cancelled' && (
+                      <button
+                        type="button"
+                        disabled={payBusy}
+                        onClick={async () => {
+                          setPayBusy(true);
+                          try {
+                            const res = await fetch('/api/payments/checkout', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                bookingCode: b.bookingCode,
+                                verify: verify.trim(),
+                              }),
+                            });
+                            const data = (await res.json()) as { checkoutUrl?: string; error?: string };
+                            if (!res.ok || !data.checkoutUrl) {
+                              setError(data.error || 'Unable to start payment');
+                              return;
+                            }
+                            if (data.checkoutUrl.startsWith('http')) {
+                              window.location.href = data.checkoutUrl;
+                            } else {
+                              navigate(data.checkoutUrl);
+                            }
+                          } finally {
+                            setPayBusy(false);
+                          }
+                        }}
+                        className="flex items-center bg-green-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-green-700 disabled:opacity-50"
+                      >
+                        <CreditCard className="h-3.5 w-3.5 mr-1" />
+                        {payBusy ? 'Opening...' : 'Pay Now'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

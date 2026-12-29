@@ -8,6 +8,7 @@ const FacilitiesPage = lazy(() => import('./pages/FacilitiesPage').then((m) => (
 const PricesPage = lazy(() => import('./pages/PricesPage').then((m) => ({ default: m.PricesPage })));
 const BookPage = lazy(() => import('./pages/BookPage').then((m) => ({ default: m.BookPage })));
 const TrackBookingPage = lazy(() => import('./pages/TrackBookingPage').then((m) => ({ default: m.TrackBookingPage })));
+const PayBookingPage = lazy(() => import('./pages/PayBookingPage').then((m) => ({ default: m.PayBookingPage })));
 const RegisterTenantPage = lazy(() => import('./pages/RegisterTenantPage').then((m) => ({ default: m.RegisterTenantPage })));
 
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
@@ -156,6 +157,7 @@ export function App() {
               <Route path="prices" element={<PricesPage />} />
               <Route path="book" element={<BookPage />} />
               <Route path="track" element={<TrackBookingPage />} />
+              <Route path="pay/:bookingCode" element={<PayBookingPage />} />
             </Route>
           </Routes>
         </Suspense>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Calendar, Car, CheckCircle, Clock, CreditCard, Printer, Search, User, XCircle } from 'lucide-react';
+import { Calendar, Car, CheckCircle, Clock, CreditCard, Link2, Printer, Search, User, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 interface Appointment {
@@ -43,6 +43,7 @@ export function AppointmentsPage() {
   const [total, setTotal] = useState(0);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [invoiceModal, setInvoiceModal] = useState<Appointment | null>(null);
+  const [paymentLinkInfo, setPaymentLinkInfo] = useState<{ code: string; url: string } | null>(null);
   const [payMethods, setPayMethods] = useState<Record<number, Appointment['paymentMethod']>>({});
 
   const loadAppointments = useCallback(async () => {
@@ -309,6 +310,29 @@ export function AppointmentsPage() {
                     </button>
                     {!isWasher && (
                       <>
+                        {appt.paymentStatus !== 'paid' && appt.status !== 'cancelled' && (
+                          <button
+                            onClick={async () => {
+                              const res = await fetch('/api/payments/checkout', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                credentials: 'include',
+                                body: JSON.stringify({ bookingCode: appt.bookingCode }),
+                              });
+                              const data = (await res.json()) as { checkoutUrl?: string };
+                              if (res.ok && data.checkoutUrl) {
+                                const fullUrl = data.checkoutUrl.startsWith('http')
+                                  ? data.checkoutUrl
+                                  : `${window.location.origin}${data.checkoutUrl}`;
+                                setPaymentLinkInfo({ code: appt.bookingCode, url: fullUrl });
+                              }
+                            }}
+                            className="text-indigo-600 hover:text-indigo-900"
+                            title="Generate Online Payment Link"
+                          >
+                            <Link2 className="h-4 w-4" />
+                          </button>
+                        )}
                         <button
                           onClick={() => setInvoiceModal(appt)}
                           className="text-blue-600 hover:text-blue-900"
@@ -425,6 +449,38 @@ export function AppointmentsPage() {
               <button
                 onClick={() => setInvoiceModal(null)}
                 className="flex-1 bg-gray-200 text-gray-800 py-2 rounded-lg"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {paymentLinkInfo && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-lg font-bold">Online Payment Link ({paymentLinkInfo.code})</h3>
+            <p className="text-xs text-gray-600">
+              Share this link with the customer for automatic QRIS / Virtual Account / Card payment:
+            </p>
+            <input
+              type="text"
+              readOnly
+              value={paymentLinkInfo.url}
+              className="w-full border rounded p-2 text-xs font-mono bg-gray-50"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  void navigator.clipboard?.writeText(paymentLinkInfo.url);
+                }}
+                className="flex-1 bg-blue-600 text-white py-2 rounded-lg text-sm"
+              >
+                Copy Link
+              </button>
+              <button
+                onClick={() => setPaymentLinkInfo(null)}
+                className="flex-1 bg-gray-200 text-gray-800 py-2 rounded-lg text-sm"
               >
                 Close
               </button>

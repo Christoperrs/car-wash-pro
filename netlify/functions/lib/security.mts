@@ -208,7 +208,7 @@ export function generateInvoiceNumber(dateStr?: string): string {
     /-/g,
     ""
   );
-  const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
+  const rand = crypto.randomBytes(4).toString("hex").toUpperCase();
   return `INV-${day}-${rand}`;
 }
 

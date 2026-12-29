@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Calendar, Car, CheckCircle, Clock, MapPin, Tag } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Calendar, Car, CheckCircle, Clock, CreditCard, MapPin, Tag } from 'lucide-react';
 
 interface ServiceOption {
   id: number;
@@ -38,8 +38,10 @@ interface BookingResult {
 }
 
 export function BookPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState(1);
+  const [payLoading, setPayLoading] = useState(false);
   const [packages, setPackages] = useState<ServiceOption[]>([]);
   const [addons, setAddons] = useState<ServiceOption[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
@@ -226,7 +228,40 @@ export function BookPage() {
           <p className="text-xs text-gray-500">
             Save your Booking Code to track live wash progress securely at /track.
           </p>
-          <div className="flex justify-center space-x-4 pt-2">
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <button
+              type="button"
+              disabled={payLoading}
+              onClick={async () => {
+                setPayLoading(true);
+                try {
+                  const res = await fetch('/api/payments/checkout', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      bookingCode: result.bookingCode,
+                      verify: form.email || result.plateNumber,
+                    }),
+                  });
+                  const data = (await res.json()) as { checkoutUrl?: string; error?: string };
+                  if (!res.ok || !data.checkoutUrl) {
+                    setError(data.error || 'Unable to start online payment');
+                    return;
+                  }
+                  if (data.checkoutUrl.startsWith('http')) {
+                    window.location.href = data.checkoutUrl;
+                  } else {
+                    navigate(data.checkoutUrl);
+                  }
+                } finally {
+                  setPayLoading(false);
+                }
+              }}
+              className="flex items-center bg-green-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-green-700 disabled:opacity-50"
+            >
+              <CreditCard className="h-4 w-4 mr-2" />
+              {payLoading ? 'Opening...' : 'Pay Now Online'}
+            </button>
             <Link
               to={`/track?code=${encodeURIComponent(result.bookingCode)}`}
               className="bg-gray-100 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-200"

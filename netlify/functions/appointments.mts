@@ -111,6 +111,9 @@ export default async (req: Request, context: Context) => {
         await client.query("BEGIN");
 
         if (idempotencyKey) {
+          await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+            `idemp:${tenantId}:${idempotencyKey}`,
+          ]);
           const existingIdemp = await client.query(
             `SELECT a.id, a.booking_code AS "bookingCode", a.invoice_number AS "invoiceNumber",
                a.branch_id AS "branchId", b.name AS "branchName", a.source,
@@ -623,24 +626,25 @@ export default async (req: Request, context: Context) => {
 
         await client.query(
           `UPDATE appointments
-           SET status = $1, staff_id = $2, staff_name = $3, payment_status = $4, commission_amount = $5
+           SET status = $1, staff_id = $2, staff_name = $3, payment_status = $4, commission_amount = $5, updated_at = NOW()
            WHERE id = $6 AND tenant_id = $7`,
           [nextStatus, nextStaffId, nextStaffName, nextPaymentStatus, nextCommission, id, auth.tenant.id]
         );
 
         await client.query(
-          `INSERT INTO payments (tenant_id, appointment_id, amount, method, status, paid_at)
-           VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'paid' THEN NOW() ELSE NULL END)
+          `INSERT INTO payments (tenant_id, appointment_id, amount, method, status, paid_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'paid' THEN NOW() ELSE NULL END, NOW())
            ON CONFLICT (appointment_id) DO UPDATE SET
              method = COALESCE($6, payments.method),
              status = $5,
-             paid_at = CASE WHEN $5 = 'paid' THEN COALESCE(payments.paid_at, NOW()) ELSE NULL END`,
+             paid_at = CASE WHEN $5 = 'paid' THEN COALESCE(payments.paid_at, NOW()) ELSE NULL END,
+             updated_at = NOW()`,
           [auth.tenant.id, id, prev.price, body.paymentMethod ?? "cash", nextPaymentStatus, body.paymentMethod ?? null]
         );
 
         if (prev.customer_id && prev.payment_status !== nextPaymentStatus) {
           const custRes = await client.query<{ total_spent: number; loyalty_points: number }>(
-            `SELECT total_spent::float8 AS total_spent, loyalty_points FROM customers WHERE id = $1 AND tenant_id = $2`,
+            `SELECT total_spent::float8 AS total_spent, loyalty_points FROM customers WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
             [prev.customer_id, auth.tenant.id]
           );
           const cust = custRes.rows[0];
